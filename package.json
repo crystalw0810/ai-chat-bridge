@@ -1,0 +1,21 @@
+{
+  "name": "ai-chat-bridge",
+  "version": "0.1.0",
+  "private": true,
+  "type": "module",
+  "description": "Let people who are not comfortable with new apps or English-language tech UIs reach an AI assistant from the chat app they already use (WeChat, WeCom, Discord).",
+  "license": "MIT",
+  "engines": {
+    "node": ">=22.19.0"
+  },
+  "scripts": {
+    "start": "node supervisor.mjs",
+    "test": "node --test test/*.test.mjs"
+  },
+  "dependencies": {
+    "@wecom/aibot-node-sdk": "1.0.6",
+    "discord.js": "^14.22.1",
+    "dotenv": "^16.6.1",
+    "qrcode": "^1.5.4"
+  }
+}

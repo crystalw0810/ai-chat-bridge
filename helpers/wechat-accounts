@@ -1,0 +1,19 @@
+#!/usr/bin/env node
+// Usage: wechat-accounts [list] [--json] | allow <name> <user_id> | disallow <name> <user_id>
+// Lists bound WeChat iLink accounts; edits an account's allowFrom (restart its bridge afterwards).
+// The user who scanned the bind QR is always allowed and is not listed in allowFrom.
+import { listAccounts, accountInfo, setAllowed, checkName } from '../wechat/accounts.mjs';
+const [cmd = 'list', name, user] = process.argv.slice(2);
+try {
+  if (cmd === 'list' || cmd === '--json') {
+    const rows = listAccounts().map(accountInfo);
+    if (process.argv.includes('--json')) console.log(JSON.stringify(rows));
+    else if (!rows.length) console.log('no WeChat accounts');
+    else for (const r of rows) console.log(`${r.name.padEnd(12)} bridge ${r.bridge.padEnd(20)} bot ${r.botId || '?'}  bound user ${r.userId || '?'}${r.allowFrom.length ? `  +allow ${r.allowFrom.join(',')}` : ''}${r.boundAt ? `  bound ${r.boundAt}` : ''}`);
+  } else if ((cmd === 'allow' || cmd === 'disallow') && name && user) {
+    checkName(name);
+    if (!/^[A-Za-z0-9_@.\-]{3,128}$/.test(user)) throw new Error(`bad user id ${user}`);
+    const list = setAllowed(name, user, cmd === 'allow');
+    console.log(`${name}: allowFrom = ${list.length ? list.join(',') : '(bound user only)'} - restart bridge to apply`);
+  } else { console.error('usage: wechat-accounts [list] [--json] | allow <name> <user_id> | disallow <name> <user_id>'); process.exit(2); }
+} catch (e) { console.error(e.message); process.exit(1); }

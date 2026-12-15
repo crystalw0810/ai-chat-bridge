@@ -1,0 +1,25 @@
+#!/usr/bin/env node
+// Usage: wecom-reply <chat_id> <req_id|-> < text
+//        wecom-reply <chat_id> <req_id|-> --file /abs/path   (image/file upload + send)
+// Sends via the running WeCom forwarder (it owns the only bot websocket).
+// Uses the passive stream reply (aibot_respond_msg) while req_id is fresh (<5 min),
+// otherwise proactive aibot_send_msg markdown.
+import net from 'node:net';
+import path from 'node:path';
+import { STATE, env } from '../lib/env.mjs';
+const [chat_id, req_id = '-', flag, file] = process.argv.slice(2);
+if (!chat_id) { console.error('usage: wecom-reply <chat_id> <req_id|-> [--file path] < text'); process.exit(2); }
+let text = '';
+if (flag !== '--file') {
+  const parts = []; for await (const c of process.stdin) parts.push(c);
+  text = Buffer.concat(parts).toString('utf8').replace(/\s+$/, '');
+  if (!text) { console.error('empty text on stdin; nothing sent'); process.exit(2); }
+}
+const sock = env('WECOM_SOCKET', path.join(STATE, 'wecom.sock'));
+const c = net.createConnection(sock);
+let out = '';
+c.on('connect', () => c.write(JSON.stringify(flag === '--file' ? { op: 'file', chat_id, req_id, file: path.resolve(file) } : { op: 'reply', chat_id, req_id, text }) + '\n'));
+c.on('data', (d) => (out += d));
+c.on('end', () => { const r = JSON.parse(out || '{}'); if (r.ok) { console.log(`sent via ${r.via} (${r.parts} part(s))`); } else { console.error(`failed: ${r.error}`); process.exitCode = 1; } });
+c.on('error', (e) => { console.error(`forwarder not reachable (${e.code}); is the wecom bridge running?`); process.exit(1); });
+c.setTimeout(30000, () => { console.error('timeout waiting for forwarder'); process.exit(1); });

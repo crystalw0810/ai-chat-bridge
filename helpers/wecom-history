@@ -1,0 +1,5 @@
+#!/usr/bin/env node
+// Usage: wecom-history [chat_id|all] [n]  - from the forwarder's local rolling log
+import { readChat, printChat } from '../lib/chatlog.mjs';
+const [chat = 'all', n = '30'] = process.argv.slice(2);
+printChat(readChat('wecom', { chat: chat === 'all' ? null : chat, n: Math.min(Number(n) || 30, 1000) }));

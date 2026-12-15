@@ -1,0 +1,47 @@
+#!/usr/bin/env node
+// Bind a WeChat account to the bridge by QR code (works for any number of people, one name each).
+//   bin/wechat-qr-login <name>          show a QR in the terminal (and write qr/<name>.png); the person
+//                                       scans it with WeChat and confirms. Type digits here if WeChat shows a PIN.
+//   bin/wechat-qr-login <name> --force  re-bind an existing name
+// Names: a-z 0-9 _ - (max 32). After "confirmed", restart the supervisor so it starts bridge wechat-<name>.
+import fs from 'node:fs';
+import path from 'node:path';
+import readline from 'node:readline';
+import { spawn } from 'node:child_process';
+import { fileURLToPath } from 'node:url';
+import { createRequire } from 'node:module';
+
+const ROOT = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..');
+const QRCode = createRequire(import.meta.url)('qrcode');
+const [name, ...rest] = process.argv.slice(2);
+if (!name || name.startsWith('-')) { console.error('usage: bin/wechat-qr-login <name> [--force]'); process.exit(2); }
+if (!/^[a-z0-9][a-z0-9_-]{0,31}$/.test(name) || name === 'default') { console.error('name must be a-z 0-9 _ - (max 32) and not "default"'); process.exit(2); }
+const acctFile = path.join(ROOT, 'state', 'wechat', 'accounts', name, 'account.json');
+if (fs.existsSync(acctFile) && !rest.includes('--force')) { console.error(`"${name}" is already bound (use --force to re-bind)`); process.exit(3); }
+
+const stateFile = path.join(ROOT, 'state', 'wechat', 'login', `${name}.json`);
+const pinFile = path.join(ROOT, 'state', 'wechat', 'login', `${name}.pin`);
+const child = spawn(process.execPath, [path.join(ROOT, 'wechat', 'login.mjs'), name], { cwd: ROOT, stdio: ['ignore', 'ignore', 'inherit'] });
+const rl = readline.createInterface({ input: process.stdin });
+let lastKey = '';
+rl.on('line', (l) => { const d = l.trim(); if (/^\d{2,12}$/.test(d)) { fs.mkdirSync(path.dirname(pinFile), { recursive: true, mode: 0o700 }); fs.writeFileSync(pinFile, d, { mode: 0o600 }); console.log('PIN sent.'); } });
+const done = new Promise((res) => child.on('exit', (code) => res(code)));
+const tick = setInterval(async () => {
+  let s; try { s = JSON.parse(fs.readFileSync(stateFile, 'utf8')); } catch { return; }
+  const key = `${s.status}|${s.qrVersion}`;
+  if (key === lastKey) return;
+  lastKey = key;
+  if (s.status === 'wait' && s.qrcodeUrl) {
+    fs.mkdirSync(path.join(ROOT, 'qr'), { recursive: true, mode: 0o700 });
+    const png = path.join(ROOT, 'qr', `${name}.png`);
+    await QRCode.toFile(png, s.qrcodeUrl, { margin: 4, width: 720 });
+    console.log(await QRCode.toString(s.qrcodeUrl, { type: 'terminal', small: true }));
+    console.log(`QR #${s.qrVersion} (also saved to ${png}; it expires in about 2 minutes). Ask the person to scan it with WeChat.`);
+  } else if (s.status === 'need_verifycode') console.log('WeChat is asking for a PIN. Type the digits shown on their phone and press Enter.');
+  else console.log(`status: ${s.status}${s.message ? ' - ' + s.message : ''}`);
+}, 1000);
+const code = await done;
+clearInterval(tick); rl.close();
+try { fs.rmSync(path.join(ROOT, 'qr', `${name}.png`), { force: true }); } catch {}
+if (code === 0) console.log(`Bound. Restart the supervisor to start bridge wechat-${name}, then: bin/wechat-accounts list`);
+process.exit(code ?? 1);

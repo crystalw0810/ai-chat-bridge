@@ -1,0 +1,9 @@
+#!/usr/bin/env node
+// Usage: discord-history <channel_id> [n]   - last n messages (default 20, max 100), oldest first
+import { api, snowflake } from '../discord/lib-discord.mjs';
+
+const [channelId, n = '20'] = process.argv.slice(2);
+snowflake('channel_id', channelId);
+const limit = Math.min(Math.max(Number(n) || 20, 1), 100);
+const msgs = await api('GET', `/channels/${channelId}/messages?limit=${limit}`);
+for (const m of msgs.reverse()) console.log(`${m.timestamp} ${m.author.username}: ${m.content}`);

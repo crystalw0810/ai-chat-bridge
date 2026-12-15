@@ -1,0 +1,13 @@
+# Secrets and per-person data: never commit
+.env
+webhook.env
+*.env
+!.env.example
+state/
+run/
+qr/
+memory/
+logs/
+node_modules/
+*.png
+*.jsonl

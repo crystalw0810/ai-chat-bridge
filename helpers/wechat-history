@@ -1,0 +1,11 @@
+#!/usr/bin/env node
+// Usage: wechat-history [user|all] [n] [--account <name>]  - from the forwarder's local rolling log
+// (all WeChat accounts share one log; rows from named accounts show "via <account>").
+import { readChat, printChat } from '../lib/chatlog.mjs';
+const argv = process.argv.slice(2); let acct = null; const pos = [];
+for (let i = 0; i < argv.length; i++) { if (argv[i] === '--account') acct = argv[++i]; else pos.push(argv[i]); }
+const [chat = 'all', n = '30'] = pos;
+const lim = Math.min(Number(n) || 30, 1000);
+let rows = readChat('wechat', { chat: chat === 'all' ? null : chat, n: acct ? 1000 : lim });
+if (acct) rows = rows.filter((r) => (r.account || 'default') === acct).slice(-lim);
+printChat(rows);

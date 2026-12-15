@@ -1,0 +1,90 @@
+#!/usr/bin/env node
+// Usage: wechat-reply <to_user> [context_token|-] [--file /abs/path]... [--account <name>] < text
+// Account: auto-routed by to_user (the account bound to / allowing / holding a context token for that
+// user; else default). --account <name> (or env WECHAT_ACCOUNT) overrides.
+// Exit: 0 sent, 1 error, 2 usage, 3 queued (context expired; delivered on the user's next message).
+// Text on stdin (optional when at least one --file is given). Text goes first, then each file
+// in order: png/jpg/jpeg/webp/gif/bmp -> native image bubble; anything else -> file message
+// keeping the file's name. Uses the stored account + latest context token for that user
+// (override with arg 2). Splits long text; cancels the typing indicator.
+// HTTP only - does not poll, so it never competes with the forwarder.
+import fs from 'node:fs';
+import path from 'node:path';
+import { appendChat } from '../lib/chatlog.mjs';
+import { resolveForUser } from '../wechat/accounts.mjs';
+
+const argv = process.argv.slice(2);
+const files = []; const pos = []; let accountArg = process.env.WECHAT_ACCOUNT_OVERRIDE || null;
+for (let i = 0; i < argv.length; i++) {
+  if (argv[i] === '--file') { if (!argv[i + 1]) { console.error('--file needs a path'); process.exit(2); } files.push(argv[++i]); }
+  else if (argv[i] === '--account') { if (!argv[i + 1]) { console.error('--account needs a name'); process.exit(2); } accountArg = argv[++i]; }
+  else pos.push(argv[i]);
+}
+const [to, ctxArg] = pos;
+if (!to) { console.error('usage: wechat-reply <to_user> [context_token|-] [--file /abs/path]... < text'); process.exit(2); }
+let ACCOUNT;
+try { ACCOUNT = resolveForUser(to, accountArg); } catch (e) { console.error(String(e.message)); process.exit(2); }
+process.env.WECHAT_ACCOUNT = ACCOUNT; // scopes api.mjs / pending.mjs to that account's state
+const api = await import('../wechat/api.mjs');
+const pending = await import('../wechat/pending.mjs');
+for (const f of files) {
+  if (!path.isAbsolute(f)) { console.error(`--file must be an absolute path: ${f}`); process.exit(2); }
+  if (!fs.existsSync(f) || !fs.statSync(f).isFile()) { console.error(`file not found: ${f}`); process.exit(2); }
+}
+
+async function readStdin() {
+  if (process.stdin.isTTY) return '';
+  if (!files.length) { const parts = []; for await (const c of process.stdin) parts.push(c); return Buffer.concat(parts).toString('utf8'); }
+  // With --file, stdin is optional: give up if nothing arrives within 1.5s (e.g. an inherited, never-closed stdin).
+  return new Promise((resolve) => {
+    const parts = []; let got = false;
+    const t = setTimeout(() => { if (!got) { process.stdin.pause(); process.stdin.destroy(); resolve(''); } }, 1500);
+    process.stdin.on('data', (c) => { got = true; parts.push(c); });
+    process.stdin.on('end', () => { clearTimeout(t); resolve(Buffer.concat(parts).toString('utf8')); });
+    process.stdin.on('error', () => { clearTimeout(t); resolve(Buffer.concat(parts).toString('utf8')); });
+  });
+}
+let text = (await readStdin()).replace(/\s+$/, '');
+if (!text && !files.length) { console.error('empty text on stdin; nothing sent'); process.exit(2); }
+
+const acct = api.loadAccount();
+const ctx = ctxArg && ctxArg !== '-' ? ctxArg : api.getContextToken(to);
+const chunks = [];
+while (text.length > 1800) { let cut = text.lastIndexOf('\n', 1800); if (cut < 900) cut = 1800; chunks.push(text.slice(0, cut)); text = text.slice(cut).replace(/^\n/, ''); }
+if (text) chunks.push(text);
+for (const f of files) { const sz = fs.statSync(f).size;
+  if (!sz) { console.error(`empty file: ${path.basename(f)}`); process.exit(2); }
+  if (sz > api.MAX_FILE_BYTES) { console.error(`${path.basename(f)} is ${(sz / 1048576).toFixed(1)} MB; limit is ${api.MAX_FILE_BYTES / 1048576} MB`); process.exit(2); } }
+// ret=-2 "prepare failed" = WeChat refuses bot sends: the user's context token expired (no message from
+// them recently). Then everything not yet sent is queued on the volume (wechat/pending.mjs) and the
+// bridge delivers it on the user's next message. Exit code 3. Any other error still fails (exit 1).
+const ids = [];
+const sentFiles = [];
+let expired = null, failed = false;
+for (const c of chunks) {
+  try { ids.push(await api.sendText(acct, to, c, ctx)); }
+  catch (e) { if (api.isContextExpired(e)) expired = e; else { console.error(`send failed: ${String(e.message).slice(0, 160)} (sent ${ids.length}/${chunks.length})`); failed = true; process.exitCode = 1; } break; }
+}
+if (!failed && !expired) for (const f of files) {
+  try {
+    const r = await api.sendMediaFile(acct, to, f, ctx);
+    sentFiles.push({ ...r, name: path.basename(f) });
+    console.log(`sent ${r.kind} ${path.basename(f)} (${r.bytes} bytes) id ${r.id}`);
+  } catch (e) {
+    if (api.isContextExpired(e)) { expired = e; break; }
+    console.error(`file send failed for ${path.basename(f)}: ${String(e.message).slice(0, 200)}`); process.exitCode = 1;
+  }
+}
+if (expired) {
+  const items = [...chunks.slice(ids.length).map((text) => ({ type: 'text', text })),
+    ...files.slice(sentFiles.length).map((p) => ({ type: 'file', path: p }))];
+  try {
+    const id = pending.queue(to, items);
+    console.error(`-> queued: WeChat context expired; will deliver on the user's next message (pending id ${id}, ${items.length} item(s)${ACCOUNT === 'default' ? '' : `, account ${ACCOUNT}`})`);
+    process.exitCode = 3;
+  } catch (e) { console.error(`send failed (context expired) and queueing failed: ${String(e.message).slice(0, 160)}`); process.exitCode = 1; }
+} else await api.sendTyping(acct, to, 2, ctx).catch(() => {});
+if (ids.length) appendChat('wechat', { dir: 'out', chat: to, account: ACCOUNT, text: chunks.slice(0, ids.length).join('\n') });
+for (const r of sentFiles) appendChat('wechat', { dir: 'out', chat: to, account: ACCOUNT, text: `[sent ${r.kind}: ${r.name}]`, attachments: [{ type: r.kind, filename: r.name, size: r.bytes }] });
+if (ids.length) console.log(`sent ${ids.length} message(s)${ctx ? '' : ' (no context token!)'}`);
+else if (sentFiles.length && !ctx) console.log('(no context token!)');
