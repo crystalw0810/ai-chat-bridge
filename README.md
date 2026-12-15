@@ -67,7 +67,7 @@ Details and honest gaps: [docs/privacy-design.md](docs/privacy-design.md).
 ## Limitations
 
 - **Bring your own assistant.** The bridge does not include an AI model. You need a backend that accepts the webhook and replies.
-- **WeChat support follows a protocol this project does not control.** The WeChat bridge speaks the bot protocol used by the open `openclaw-weixin` plugin. The protocol is not a published, versioned public API, so it can change or be restricted without notice.
+- **WeChat support follows a protocol this project does not control.** The WeChat bridge re-implements the bot protocol flow used by Tencent's open-source [`openclaw-weixin`](https://www.npmjs.com/package/@tencent-weixin/openclaw-weixin) plugin (MIT, © Tencent; see [NOTICE.md](NOTICE.md)). It is not an official Tencent project. The protocol is not a published, versioned public API, so it can change or be restricted without notice.
 - **WeChat reply windows expire.** If a person has not messaged recently, WeChat refuses proactive messages. The bridge queues the reply (up to 7 days) and delivers it the next time that person writes, but a late answer is not instant.
 - **Text-centred.** Images and files are received and sent; there is no interactive UI beyond chat.
 - **Local storage is not encrypted at rest.** Attachments and the chat log are stored on the machine running the bridge. Use disk encryption and restrict access to that machine.
@@ -89,4 +89,4 @@ test/                     plumbing test
 
 ## License
 
-MIT. See [LICENSE](LICENSE).
+MIT. See [LICENSE](LICENSE). Third-party attributions: [NOTICE.md](NOTICE.md).
